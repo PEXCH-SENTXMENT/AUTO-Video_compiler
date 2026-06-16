@@ -548,6 +548,13 @@ old_group.become(new_group)
 1. **Баг:** Обнаружен недостаток плотности и английские надписи.
    **Исправление:** Билдеры заменены на 3D-подобные структуры (изометрия, частицы), надписи переведены на русский.
 
+## [Архитектура]: Сведение к единому ядру v4.5 (ПЕРЕРАБОТКА ФАЗ C и D — v4.5)
+1. **Баг:** В скилле параллельно жили два несведённых ядра — `manim_utils_v4.py` (Фаза C ссылалась на него) и `manim_utils_v4_5.py` (новые B-Roll/HUD/семантическая камера/n-gram `wait_for`, но нигде не подключён). Фаза D ссылалась на несуществующий `monitor_render.py`.
+   **Исправление:** `manim_utils_v4.py` УДАЛЁН; единственное ядро — `manim_utils_v4_5.py`. В него до-портированы недостающие хелперы из v4.0: `GlowDot`, `check_intersection`, `_levenshtein`, `_ensure_no_overlap`, `_create_dynamic_background` (7 тем), `_spawn_ambient_particles`. Создан эталон `monitor_render_v4_5.py`. SKILL.md (IC-2 таблица копирования, Фазы C/D, 2.B синхронизация, разделы 5/7/9/10) переписан под v4.5.
+2. **Баг:** `play_broll()` падал, если плагин `VideoMobject` не установлен.
+   **Исправление:** Опциональный импорт + флаг `HAS_VIDEO_MOBJECT`; при отсутствии плагина/футажа — деградация до статичной заглушки без падения.
+3. **Баг:** `set_bg_mood()` обращался к `self.bg_modifier`, которого нет у `BaseAct3DScene` → `AttributeError` при `play_act_intro()` в 3D-акте.
+   **Исправление:** Анимация виньетки выполняется только при `hasattr(self, 'bg_modifier')`; `set_bg_mood`/`play_act_intro`/`_ensure_no_overlap` делегированы в `BaseAct3DScene`.
 
 \n
 <!-- Updated at end to pass timestamp validation -->
