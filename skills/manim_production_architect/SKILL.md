@@ -1,9 +1,9 @@
 ---
 name: manim-production-architect
-description: "Автономный навык для безошибочной генерации кинематографичных сцен на базе Manim. v4.0 — капитальная переработка: 21 новое правило, автоматическая валидация, посекционный рендер."
+description: "Автономный навык для безошибочной генерации кинематографичных сцен на базе Manim. v4.5 — переработка фаз C и D: единое ядро manim_utils_v4_5 (B-Roll, кибер-HUD, семантическая камера, n-gram синхронизация), посекционный рендер с мониторингом."
 ---
 
-# SKILL: Manim Production Architect v4.0
+# SKILL: Manim Production Architect v4.5
 
 **Описание**: Полный end-to-end навык для создания научно-популярных видеодокументалок: от исходного исследования до отрендеренного 4K-видео. Генерирует production-ready код Manim, строго следуя правилам визуальной плотности, физики, синхронизации и айдентики.
 
@@ -23,6 +23,17 @@ description: "Автономный навык для безошибочной г
 > - Составные объекты: 5+ элементов (было 3+)
 > - Обязательный `corrections_log.md` перед продолжением работы
 
+> **ИЗМЕНЕНИЯ v4.5 (от v4.0) — ПЕРЕРАБОТКА ФАЗ C и D:**
+> - **Единое ядро `manim_utils_v4_5.py`** заменяет `manim_utils_v4.py`. Двух версий утилит больше нет.
+> - **Аппаратные Z-слои** в `setup()`: `bg_layer (-10)`, `broll_layer (-5)`, `main_layer (0)`, `hud_layer (10)`.
+> - **Семантическая камера** `set_camera_focus(mobject)` — дрейф камеры следует за фокусом (через `focus_tracker`).
+> - **Кибер-HUD** `start_hud(topic)` — терминальный лог `TerminalLog` в `ZONE_FOOTER`.
+> - **B-Roll** `play_broll(mp4, quote, duration)` + `broll_factory.py` — оффлайн GLSL-футажи в `broll_library/`.
+> - **`play_act_intro(num, title)`** — встроенное немое интро акта ПЕРЕД запуском аудио (решает баг «аудио поверх заставки»).
+> - **Синхронизация v4.5:** `wait_for(phrase, min_time)` — поиск n-грамм + `PHONETIC_MAP` + Catch-Up (Absolute Frame Drift) + нечёткий fallback (Левенштейн ≤ 2). Сигнатура `occurrence` удалена.
+> - **VRAM Kill-Switch** через `pynvml` встроен в `_cleanup_and_transition()`.
+> - **`monitor_render.py`** реализован как эталонный файл (Фаза D), а не упоминание.
+
 ---
 
 ## 🛑 -1. IMMUTABLE CORE — НЕИЗМЕНЯЕМОЕ ЯДРО (НАИВЫСШИЙ ПРИОРИТЕТ)
@@ -33,31 +44,49 @@ description: "Автономный навык для безошибочной г
 
 Скилл обязан быть **абсолютно автономным** внутри своей песочницы. Категорически запрещено ссылаться на внешние директории, старые проекты или динамические пути (запрещены паттерны вида `../third_video/`, `../old_project/`).
 
-**В директории скилла** находятся эталонные файлы ядра v4.0:
+**В директории скилла** находятся эталонные файлы ядра v4.5:
 
 ```
 <plugin_dir>/skills/manim_production_architect/
 ├── SKILL.md                        # Этот файл
 ├── corrections_log.md              # Журнал ошибок (Append-Only)
-├── manim_utils_v4.py               # 🔒 ЭТАЛОН (READ-ONLY)
+├── manim_utils_v4_5.py             # 🔒 ЭТАЛОН ЯДРА v4.5 (READ-ONLY)
+├── monitor_render_v4_5.py          # 🔒 ЭТАЛОН — монитор рендера, Фаза D (READ-ONLY)
+├── broll_factory.py                # 🔒 ЭТАЛОН — генератор B-Roll футажей (READ-ONLY)
 ├── validate_act_v4.py              # 🔒 ЭТАЛОН (READ-ONLY)
 ├── validate_script_volume_v4.py    # 🔒 ЭТАЛОН (READ-ONLY)
 ├── generate_audio_timings_v4.py    # 🔒 ЭТАЛОН (READ-ONLY)
 └── pronunciation_dict_v4.json      # 🔄 ЭТАЛОННЫЙ СЛОВАРЬ (Append-Only)
 ```
 
+> **ВНИМАНИЕ:** Старый `manim_utils_v4.py` УДАЛЁН. Единственное ядро — `manim_utils_v4_5.py`.
+
 ### IC-2. Директива "Нулевого Шага" (Pre-flight Setup)
 
 Перед написанием любого кода для новой сцены или аудио, агент **ОБЯЗАН** выполнить следующий протокол:
 
 1. **[FORBIDDEN]** Не генерировать, не сокращать и не "оптимизировать" файлы утилит самостоятельно. НИКОГДА.
-2. **[REQUIRED]** Скопировать ВСЕ файлы `*_v4.*` из директории скилла в папку проекта, убрав суффикс `_v4` (например, `manim_utils_v4.py` → `<project>/manim_utils.py`). Без модификаций кода.
+2. **[REQUIRED]** Скопировать эталонные файлы из директории скилла в папку проекта по таблице соответствия ниже, убрав суффикс версии (например, `manim_utils_v4_5.py` → `<project>/manim_utils.py`). Без модификаций кода. Файлы без суффикса (`broll_factory.py`) копируются как есть.
 3. **[READ-ONLY STATUS]** Эталонные Python-файлы признаются **неприкосновенными**. Запрещено менять базовую логику валидаторов, таймингов аудио и классов Manim.
+
+**Таблица соответствия (эталон → файл проекта):**
+
+| Эталон в скилле | Файл в проекте |
+|---|---|
+| `manim_utils_v4_5.py` | `manim_utils.py` |
+| `monitor_render_v4_5.py` | `monitor_render.py` |
+| `broll_factory.py` | `broll_factory.py` (без переименования) |
+| `validate_act_v4.py` | `validate_act.py` |
+| `validate_script_volume_v4.py` | `validate_script_volume.py` |
+| `generate_audio_timings_v4.py` | `generate_audio_timings.py` |
+| `pronunciation_dict_v4.json` | `pronunciation_dict.json` |
 
 **Команда копирования (Windows PowerShell):**
 ```powershell
 $skillDir = "$env:USERPROFILE\.gemini\config\plugins\manim-architect\skills\manim_production_architect"
-Copy-Item "$skillDir\manim_utils_v4.py" -Destination ".\manim_utils.py" -Force
+Copy-Item "$skillDir\manim_utils_v4_5.py" -Destination ".\manim_utils.py" -Force
+Copy-Item "$skillDir\monitor_render_v4_5.py" -Destination ".\monitor_render.py" -Force
+Copy-Item "$skillDir\broll_factory.py" -Destination ".\broll_factory.py" -Force
 Copy-Item "$skillDir\validate_act_v4.py" -Destination ".\validate_act.py" -Force
 Copy-Item "$skillDir\validate_script_volume_v4.py" -Destination ".\validate_script_volume.py" -Force
 Copy-Item "$skillDir\generate_audio_timings_v4.py" -Destination ".\generate_audio_timings.py" -Force
@@ -77,17 +106,22 @@ Copy-Item "$skillDir\pronunciation_dict_v4.json" -Destination ".\pronunciation_d
 - Наследовать классы только от `BaseActScene` или `BaseAct3DScene`
 - Использовать строго предустановленную **плоскую** палитру цветов (`COLOR_GOLD`, `COLOR_HEAT`, `COLOR_NEON`, `COLOR_COLD`, `COLOR_DARK_GOLD`, `COLOR_DEEP_BLUE`). **ЗАПРЕЩЕНО** изобретать альтернативные архитектуры вроде словарей `THEMES`
 - **ОБЯЗАТЕЛЬНО** вызывать готовые методы ядра для динамики:
-  - `_cleanup_and_transition()` — для переходов между сценами
-  - `set_bg_mood()` — для реактивного фона
-  - `_create_dynamic_background()` — для тематического фона
+  - `play_act_intro(num, title)` — немое интро акта ПЕРЕД `init_audio()`
+  - `set_camera_focus(mobject)` — семантический сдвиг фокуса камеры
+  - `start_hud(topic)` — запуск кибер-HUD в `ZONE_FOOTER`
+  - `play_broll(mp4, quote, duration)` — вставка оффлайн B-Roll футажа
+  - `_cleanup_and_transition()` — для переходов между сценами (+ VRAM kill-switch)
+  - `set_bg_mood()` — для реактивного фона (виньетка + react_to_mood)
   - `_add_ambient()` / `_add_pulsate()` — для микродвижения объектов
-  - `wait_for()` — для синхронизации с аудио
+  - `_ensure_no_overlap()` — авто-разведение пересекающихся подписей
+  - `wait_for(phrase, min_time)` — для синхронизации с аудио (n-gram + Phonetic Map)
   - `_strip_all_updaters()` — перед финальным wait
+- **Слои рендера:** добавлять объекты в правильный Z-слой ядра — фон в `bg_layer`, основную графику в `main_layer`, HUD в `hud_layer`. Не задавать `z_index` вручную поверх слоёв.
 - Если для конкретной сцены не хватает визуального функционала — использовать **композицию** и писать **локальные функции** внутри самого `render_actX.py`, **АБСОЛЮТНО НЕ ТРОГАЯ** ядро `manim_utils.py`
 
 ### IC-4. Контроль целостности (Hash-Lock)
 
-Если перед рендером или валидацией выяснится, что `manim_utils.py` в проекте отличается от эталонного `manim_utils_v4.py` из скилла (по количеству строк, наличию базовых классов/методов), агент **ОБЯЗАН**:
+Если перед рендером или валидацией выяснится, что `manim_utils.py` в проекте отличается от эталонного `manim_utils_v4_5.py` из скилла (по количеству строк, наличию базовых классов/методов), агент **ОБЯЗАН**:
 1. Остановить работу
 2. Перезаписать `manim_utils.py` из эталона
 3. Адаптировать скрипт акта под существующее ядро, а **НЕ прогибать ядро под скрипт**
@@ -277,39 +311,86 @@ Copy-Item "$skillDir\pronunciation_dict_v4.json" -Destination ".\pronunciation_d
 **ЗАВЕРШАЮЩИЙ ШАГ ФАЗЫ B (Синхронизация):**
 После полного прохождения QA-теста (Левенштейн ≤ 1) ИИ **ОБЯЗАН** скопировать обновленный локальный `pronunciation_dict.json` обратно в эталонный файл `pronunciation_dict_v4.json` внутри папки скилла (правило IC-2.1). Без выполнения этого Append-Only шага переходить к Фазе C или к генерации аудио следующего акта строго запрещено!
 
-### Фаза C: Генерация кода Manim
+### Фаза C: Генерация кода Manim (ПЕРЕРАБОТАНО в v4.5)
 
-6. **[IC-2] Скопируй `manim_utils.py` и `validate_act.py` из скилла.** Эталонные файлы берутся из `<plugin_dir>/skills/manim_production_architect/` (см. раздел -1). **ЗАПРЕЩЕНО** создавать их с нуля или модифицировать.
-7. **Анализ таймлайна.** Проанализируй `timing_actN.json`. Выдели **уникальные слова-якоря** для `wait_for`: избегай предлогов, частиц, коротких/часто повторяющихся слов. Предпочитай существительные и глаголы с 4+ символами. **КРИТИЧЕСКИ ВАЖНО:** проверь что выбранное слово-якорь не встречается в аудио РАНЬШЕ целевого момента (см. раздел 2.B).
+> **Архитектура v4.5:** акт строится поверх ядра `manim_utils_v4_5`. Объекты раскладываются по аппаратным Z-слоям (`bg_layer`/`broll_layer`/`main_layer`/`hud_layer`), синхронизация — через n-gram `wait_for`, динамика — через готовые методы ядра (см. IC-3). Запрещено изобретать собственные слои, фоны и поиск таймингов.
 
-8. **[R10] Разбей акт на Scene-классы.** Каждый файл содержит **несколько классов**:
+6. **[IC-2] Скопируй ядро из скилла** по таблице соответствия (раздел IC-2): `manim_utils.py`, `validate_act.py`, `monitor_render.py`, `broll_factory.py`. **ЗАПРЕЩЕНО** создавать их с нуля или модифицировать.
+
+7. **[НОВОЕ v4.5] Сгенерируй B-Roll футажи (если акт использует `play_broll`).** До написания акта реши, какие абстрактные вставки нужны, и отрендерь их `broll_factory.py` **строго через OpenGL**, затем сложи `.mp4` в `broll_library/` проекта:
+```bash
+manim -qk --renderer=opengl broll_factory.py MagneticWaves   # волны вероятности (COLD→NEON)
+manim -qk --renderer=opengl broll_factory.py ThermalNoise    # тепловой шум (HEAT)
+manim -qk --renderer=opengl broll_factory.py DataRain        # потоки данных (GOLD)
+```
+Если футаж не сгенерирован, `play_broll` деградирует до статичной заглушки (без падения). B-Roll — это **пауза-передышка** между плотными сценами, не злоупотреблять.
+
+8. **Анализ таймлайна (n-gram).** Проанализируй `timing_actN.json` и выдели **якоря-фразы** для `wait_for(phrase, min_time)`. Якорь может быть словом или короткой n-граммой (2–3 слова). Избегай предлогов/частиц и слов короче 4 символов; предпочитай существительные/глаголы. Поиск идёт **ПОСЛЕ текущего времени трека** (Absolute Frame Drift), поэтому повтор якоря раньше по аудио уже не ломает синхронизацию, но всё равно выбирай различимые фразы. Англицизмы/аббревиатуры добавляй в `PHONETIC_MAP` ядра (НЕ хардкодь варианты в акте).
+
+9. **[R10] Разбей акт на Scene-классы.** Каждый файл содержит **несколько классов** + финальную склейку:
 ```python
 class Act2_Scene1_MTJ(BaseActScene): ...
 class Act2_Scene2_Tunneling(BaseActScene): ...
 class Act2_Scene3_Thermostability(BaseActScene): ...
-class Act2_Scene4_Probability(BaseActScene): ...
 class Act2_Full(BaseActScene):
     """Склейка всех сцен. Рендерить ТОЛЬКО после проверки каждой сцены."""
 ```
 Каждая сцена рендерится и проверяется **независимо**: `manim -ql file.py Act2_Scene1_MTJ`. Это экономит часы ререндера при правке бага.
 
-9. **Самопроверка.** Пройди чек-лист (раздел 9) перед передачей кода пользователю. Запусти `validate_act.py` — если FAIL → исправь ДО передачи.
+10. **[НОВОЕ v4.5] Каноническая структура `construct()`.** Порядок вызовов ядра жёсткий:
+```python
+class Act2_Full(BaseActScene):
+    def construct(self):
+        # 1. Немое интро акта — ДО аудио (решает баг «аудио поверх заставки»)
+        self.play_act_intro("АКТ II", "Квантовый предел")
+        # 2. Запуск аудио + таймингов
+        self.init_audio("audio_act2.mp3", "timing_act2.json")
+        # 3. Кибер-HUD в ZONE_FOOTER
+        self.start_hud(topic="MTJ")
 
-### Фаза D: Рендер (ПОСЕКЦИОННЫЙ — R12)
+        # 4. Контент сцены: объекты — в main_layer, фон — через set_bg_mood
+        self.set_bg_mood("cold")
+        mtj = VGroup(...)                 # составной объект (≥5 элементов)
+        self.main_layer.add(mtj)
+        self.set_camera_focus(mtj)        # семантическая камера наводится на объект
+        self.play(FadeIn(mtj), run_time=self._adaptive_run_time(2.0))
+        self.wait_for("туннелирование")   # синхронизация по n-gram
+
+        self.next_section()               # каждые 10–15 сек видео (R18)
+        # ... B-Roll-передышка между плотными блоками:
+        self.play_broll("MagneticWaves.mp4", "Вероятность правит миром", duration=8)
+
+        # 5. Переход/очистка между сценами (+ VRAM kill-switch)
+        self._cleanup_and_transition([mtj])
+        # 6. Перед финальным wait — снять все updater'ы
+        self._strip_all_updaters()
+        self.wait(1.0)
+```
+
+11. **Самопроверка.** Пройди чек-лист (раздел 9). Запусти `validate_act.py` — если FAIL → исправь ДО передачи.
+
+### Фаза D: Рендер (ПОСЕКЦИОННЫЙ — R12, ПЕРЕРАБОТАНО в v4.5)
 
 **Обязательный порядок:**
 
 ```
-Шаг 1:  python validate_act.py 3_manim_actN.py -d ДЛИНА_АУДИО
+Шаг 0:  [B-Roll] Убедись, что broll_library/ заполнен (Фаза C, шаг 7),
+        если акт вызывает play_broll. Иначе будут заглушки.
+Шаг 1:  python validate_act.py 3_manim_actN.py --audio-duration ДЛИНА
         → Если FAIL → исправить → повторить
-Шаг 2:  manim -ql 3_manim_actN.py ActN_Scene1_Название    # dry-run каждой сцены
+Шаг 2:  manim -ql 3_manim_actN.py ActN_Scene1_Название    # dry-run каждой сцены (Cairo)
         manim -ql 3_manim_actN.py ActN_Scene2_Название
         ... (все сцены)
         → Если краш → исправить → повторить
+        → Для BaseAct3DScene дополнительно: manim -ql --renderer=opengl ...
 Шаг 3:  python monitor_render.py -- manim -qk 3_manim_actN.py ActN_Full
-        → Автоматический мониторинг с ETA + проверка аудио
+        → ETA по среднему времени кадра + лог render_progress.log
+        → По завершении: ffprobe-проверка аудио, авто-mux .wav при отсутствии дорожки
+        → VRAM kill-switch (pynvml) срабатывает из ядра при >7.5 ГБ
 Шаг 4:  Записать ВСЕ ошибки в corrections_log.md (R14)
 ```
+
+> **Почему обёртка `monitor_render.py`, а не голый `manim`:** она даёт ETA на длинных 4K-рендерах, пишет `render_progress.log` и автоматически чинит частый Windows-баг с отсутствующей аудиодорожкой (FAQ 11.12). Запускать продакшен-рендер напрямую через `manim` — **запрещено**.
 
 ### Фаза E: Финальная сборка (ВНЕ СКИЛЛА)
 Склейка актов через FFmpeg — отдельный шаг, не входящий в зону ответственности скилла.
@@ -330,19 +411,22 @@ class Act2_Full(BaseActScene):
   - Если в коде нет 3D-объектов → использовать `BaseActScene`. Точка.
 - **VRAM-лимит: 7 ГБ.** [R17] Не более **350** одновременных Mobject'ов на сцену (было 200). Использовать `next_section()` каждые **10–15 секунд** (R18, было 20-40).
 
-### B. Синхронизация аудио (R05, R06 — ПЕРЕРАБОТАНО в v4)
+### B. Синхронизация аудио (R05, R06 — ПЕРЕРАБОТАНО в v4.5)
 
-> **КОРНЕВОЙ БАГ v2 (ИСПРАВЛЕН):** `get_word_time()` брала ПЕРВОЕ вхождение слова. Исправлено в v3: поиск ПОСЛЕ текущего playback time.
+> **КОРНЕВОЙ БАГ v2 (ИСПРАВЛЕН):** `get_word_time()` брала ПЕРВОЕ вхождение слова. Исправлено: поиск ведётся ПОСЛЕ текущего абсолютного времени трека (Absolute Frame Drift).
 
-**Правила синхронизации v4:**
+**Правила синхронизации v4.5:**
 
-1. **[R05] `wait_for(word, occurrence, min_time)` — 3 уровня fallback:**
-   - **Точное совпадение:** поиск `word` в `w_text` ПОСЛЕ текущего playback time
-   - **Нечёткое совпадение:** если точного нет, Левенштейн ≤ 2 (опечатки Whisper)
-   - **Временной fallback:** если ничего не найдено → `max(2.0, min_time)` сек + `[FALLBACK]` в лог
-   - При dry-run: если > 3 сообщений `[FALLBACK]` → пересмотреть якорные слова
-2. Запуск аудио (`self.init_audio()`) — **СТРОГО ПОСЛЕ** визуального интро (заставки акта).
-3. **Выбор якорных слов:** Проверить уникальность в пределах ±30 секунд. Предпочитать существительные с 4+ символами.
+1. **[R05] `wait_for(phrase, min_time=0.0)` — n-gram + Phonetic + Catch-Up:**
+   - **Точное совпадение (n-gram):** ищет последовательность слов `phrase` (слово или 2–3-словную фразу) ПОСЛЕ текущего времени трека (`renderer.time - audio_start_time`).
+   - **Phonetic Map:** первое слово якоря расширяется фонетическими вариантами из `PHONETIC_MAP` ядра (для англицизмов/аббревиатур).
+   - **Нечёткий fallback:** для односложного якоря (≥4 символа) — Левенштейн ≤ 2 (опечатки Whisper), лог `[FUZZY]`.
+   - **Catch-Up:** если анимация уже отстала от аудио (`wait_duration < 0`) → пропуск ожидания, флаг `_is_lagging`, лог `[CATCH-UP]`; `_adaptive_run_time()` начинает ужимать анимации.
+   - **Временной fallback:** ничего не найдено → `max(1.5, min_time)` сек + `[FALLBACK]` в лог.
+   - При dry-run: если > 3 сообщений `[FALLBACK]` → пересмотреть якорные фразы.
+   - **[УДАЛЕНО] Параметр `occurrence`** больше не используется — поиск всегда относителен текущему времени.
+2. Интро акта проигрывается через `play_act_intro()`, а `self.init_audio()` вызывается **СТРОГО ПОСЛЕ** него (немая заставка → потом звук).
+3. **Выбор якорных фраз:** предпочитать существительные/глаголы с 4+ символами; короткую n-грамму, если одиночное слово слишком частотно.
 
 **[R06] Динамические лимиты `run_time`:**
 
@@ -459,7 +543,7 @@ class Act2_Full(BaseActScene):
 
 **Уровень 1 — Базовый слой (R03 — 7 встроенных тем):**
 
-Генерируется в `_create_dynamic_background(theme)`:
+Генерируется встроенным методом ядра `_create_dynamic_background(theme)` (объекты попадают в `bg_layer`):
 
 | Тема | Описание |
 |------|----------|
@@ -475,7 +559,7 @@ class Act2_Full(BaseActScene):
 
 **Уровень 2 — Реактивные модификаторы (R04 — расширенный):**
 
-Вызываются через `self.set_bg_mood(mood)`. **Новое в v4:** помимо цвета, меняется поведение ambient-частиц:
+Вызываются через `self.set_bg_mood(mood)`. В v4.5 ядро анимирует цвет виньетки (`bg_modifier`) и оповещает активный фон (`self.act_bg.react_to_mood(mood, color)`), если он задан. Ниже — рекомендуемая реакция частиц (реализуется в `react_to_mood` кастомного `act_bg`):
 
 | Mood | Цвет фона | Частицы: амплитуда | Частицы: скорость | Спецэффекты |
 |------|----------|-------------------|-------------------|-------------|
@@ -522,10 +606,10 @@ class Act2_Full(BaseActScene):
 
 ---
 
-## 5. АРХИТЕКТУРА `manim_utils.py` v4.0
+## 5. АРХИТЕКТУРА `manim_utils.py` v4.5
 
 > **⚠️ ВНИМАНИЕ:** Этот файл НЕ создаётся заново. Он **КОПИРУЕТСЯ** из эталона скилла (см. раздел -1, IC-2).
-> Эталонный файл: `<plugin_dir>/skills/manim_production_architect/manim_utils_v4.py` (568 строк).
+> Эталонный файл: `<plugin_dir>/skills/manim_production_architect/manim_utils_v4_5.py`.
 > Любые расширения — ТОЛЬКО через локальные функции в `render_actX.py`.
 
 ### [R01] Два базовых класса
@@ -560,21 +644,33 @@ class Act2_Full(BaseActScene):
 | `SmoothJitterModifier` | Обёртка для плавного 2D-шума позиции |
 | `GlowDot(VGroup)` | Ядро `Dot` + N затухающих слоёв свечения |
 
-### Методы BaseActScene
+### Аппаратные Z-слои (создаются в `setup()`)
+
+| Слой | z_index | Назначение |
+|---|---|---|
+| `bg_layer` | −10 | Фон, виньетка, ambient-частицы |
+| `broll_layer` | −5 | B-Roll футажи + цитаты |
+| `main_layer` | 0 | Основная графика акта |
+| `hud_layer` | 10 | Кибер-HUD (`TerminalLog`) |
+
+### Методы BaseActScene / BaseAct3DScene
 
 | Метод | Назначение |
 |---|---|
-| `_create_dynamic_background(theme)` | 7 тематических фонов (R03) |
-| `init_audio(filename, timing_filename)` | Запуск аудио, загрузка таймингов |
-| `wait_for(word, occurrence, min_time)` | v4: 3 уровня fallback (R05) |
+| `play_act_intro(act_num_str, act_title)` | Немое кинематографичное интро акта ДО аудио |
+| `init_audio(filename, timing_filename)` | Запуск аудио, загрузка таймингов, фикс `audio_start_time` |
+| `wait_for(phrase, min_time=0.0)` | v4.5: n-gram + Phonetic Map + Catch-Up + fuzzy (R05) |
+| `start_hud(topic)` | Кибер-HUD `TerminalLog` в `hud_layer` |
+| `set_camera_focus(mobject, run_time)` | Семантический сдвиг фокуса камеры (через `focus_tracker`) |
+| `play_broll(mp4_filename, quote, duration)` | Оффлайн B-Roll из `broll_library/` + цитата |
 | `_add_ambient(mob, amplitude, speed)` | Микровибрация через `SmoothJitterModifier` |
 | `_add_pulsate(mob, min_opacity, max_opacity, period)` | Пульсация opacity |
-| `_adaptive_run_time(phrase_duration)` | Адаптивный run_time |
+| `_adaptive_run_time(phrase_duration)` | Адаптивный run_time (ужимается при `_is_lagging`) |
 | `_ensure_no_overlap(new_obj, existing_group)` | Автосдвиг при overlap bounding box'ов |
-| `set_bg_mood(mood)` | Расширенный реактивный фон (R04) |
+| `set_bg_mood(mood)` | Реактивный фон: виньетка + `act_bg.react_to_mood` (R04) |
 | `_strip_all_updaters()` | Снять ВСЕ updater'ы (перед финальным wait) (R07) |
 | `_safe_remove(*mobs)` | `clear_updaters` → `remove` (R16) |
-| `_cleanup_and_transition(objects)` | Снять updater'ы + FadeOut с lag_ratio |
+| `_cleanup_and_transition(objects)` | Снять updater'ы + FadeOut + GC + VRAM kill-switch (pynvml) |
 
 ### [R15] `move_to` в updater'ах — правила
 
@@ -643,30 +739,34 @@ ACT_NUM = N  # <-- ЗАМЕНИТЬ
 class ActN_Scene1_НАЗВАНИЕ(BaseActScene):
     def construct(self):
         self.next_section("Scene_1_НАЗВАНИЕ")
-        self.set_bg_mood("calm")
         self._create_dynamic_background("nano")
+        self.set_bg_mood("calm")
 
-        # --- ИНТРО (только в первой сцене) ---
-        act_title = Text(f"Акт {ACT_NUM}", font_size=80, color=COLOR_GOLD, weight=BOLD)
-        act_subtitle = Text("ПОДЗАГОЛОВОК", font_size=40, color=WHITE).next_to(act_title, DOWN)
-        self.play(FadeIn(act_title, shift=DOWN), FadeIn(act_subtitle, shift=UP), run_time=1.5)
-        self.wait(1.5)
-        self.play(FadeOut(VGroup(act_title, act_subtitle)))
+        # --- ИНТРО АКТА (только в первой сцене) — НЕМОЕ, ДО аудио ---
+        self.play_act_intro(f"АКТ {ACT_NUM}", "ПОДЗАГОЛОВОК")
 
+        # --- Аудио + HUD ---
         self.init_audio(f"audio_act{ACT_NUM}.mp3", f"timing_act{ACT_NUM}.json")
-        self.wait_for("ПЕРВОЕ_ЯКОРНОЕ_СЛОВО")
+        self.start_hud(topic="НАЗВАНИЕ")
+        self.wait_for("якорная фраза")   # n-gram, относительно текущего времени
 
-        # --- КОНТЕНТ СЦЕНЫ ---
+        # --- КОНТЕНТ СЦЕНЫ (объекты → main_layer) ---
+        hero = VGroup(...)               # составной объект ≥5 элементов
+        self.main_layer.add(hero)
+        self.set_camera_focus(hero)
         # ... минимум 200 строк ...
 
-        self._cleanup_and_transition([act_title, act_subtitle])
+        self._cleanup_and_transition([hero])
 
 class ActN_Scene2_НАЗВАНИЕ(BaseActScene):
     def construct(self):
         self.next_section("Scene_2_НАЗВАНИЕ")
         self._create_dynamic_background("thermo")
         self.set_bg_mood("heat")
-        # ... контент ...
+        self.start_hud(topic="НАЗВАНИЕ")
+        # Передышка-вставка между плотными сценами:
+        self.play_broll("ThermalNoise.mp4", "Цитата по теме", duration=8)
+        # ... контент → main_layer ...
         pass
 
 # ... ещё 4-6 сцен ...
@@ -689,12 +789,18 @@ project_root/
 ├── audio_act1.mp3 ... audio_actN.mp3
 ├── timing_act1.json ... timing_actN.json
 ├── act1_subtitles.srt ...
-├── manim_utils.py              # 🔒 КОПИЯ из скилла (IC-2). НЕ ТРОГАТЬ!
+├── manim_utils.py              # 🔒 КОПИЯ manim_utils_v4_5.py (IC-2). НЕ ТРОГАТЬ!
 ├── validate_act.py             # 🔒 КОПИЯ из скилла (IC-2). НЕ ТРОГАТЬ!
-├── monitor_render.py           # [НОВОЕ] Мониторинг рендера (R13)
+├── monitor_render.py           # 🔒 КОПИЯ monitor_render_v4_5.py (IC-2). Мониторинг рендера (R13)
+├── broll_factory.py            # 🔒 КОПИЯ из скилла (IC-2). Генератор B-Roll (OpenGL)
+├── broll_library/              # [НОВОЕ v4.5] Готовые B-Roll .mp4 для play_broll()
+│   ├── MagneticWaves.mp4
+│   ├── ThermalNoise.mp4
+│   └── DataRain.mp4
 ├── 3_manim_act1.py ... 3_manim_actN.py
 ├── generate_audio_and_timings.py
 ├── render_all.bat
+├── render_progress.log         # [НОВОЕ v4.5] Лог monitor_render.py (ETA/прогресс)
 ├── corrections_log.md          # [R14] ОБЯЗАТЕЛЬНЫЙ журнал (копия из скилла + дополнения)
 ├── SAFE/
 │   ├── script_density_rule.md  # Правила плотности
@@ -719,7 +825,7 @@ def _adaptive_run_time(self, phrase_duration, min_rt=0.5, max_rt=2.5):
 
 ---
 
-## 9. ЧЕК-ЛИСТ ПЕРЕД РЕНДЕРОМ (обязательный, v4.0)
+## 9. ЧЕК-ЛИСТ ПЕРЕД РЕНДЕРОМ (обязательный, v4.5)
 
 ### Автоматическая проверка (ОБЯЗАТЕЛЬНО)
 ```bash
@@ -733,10 +839,12 @@ python validate_act.py 3_manim_actN.py --audio-duration ДЛИНА
 - [ ] Импорты из `manim_utils` (не `from manim import *` без utils)
 - [ ] `Text.set_default(font="Inter")` в начале файла
 - [ ] Наследование: `BaseActScene` (2D) или `BaseAct3DScene` (3D)
-- [ ] `init_audio()` вызывается ПОСЛЕ FadeOut заставки
+- [ ] Акт открывается `play_act_intro()`, затем `init_audio()` (немая заставка → звук)
+- [ ] `start_hud()` вызван после `init_audio()`
+- [ ] Объекты добавлены в правильный Z-слой (`main_layer`/`broll_layer`/`hud_layer`), а не голым `self.add`
+- [ ] `play_broll()` только при наличии футажа в `broll_library/`
 - [ ] `next_section()` каждые 10-15 секунд видео (R18)
 - [ ] Только палитра из раздела 2.F. Нет `BLUE`, `GREEN`, `RED`
-- [ ] z_index: Фон `<0`, объекты `≥0`, текст `≥50`
 - [ ] `stroke_width=0` у внутренних элементов составных фигур
 - [ ] `match_y()` вместо `align_to(DOWN)` для подписей слоёв
 - [ ] `clear_updaters()` перед каждым `FadeOut` группы
@@ -749,7 +857,7 @@ python validate_act.py 3_manim_actN.py --audio-duration ДЛИНА
 - [ ] Нет промежутков > 5 сек без целевой анимации
 - [ ] Все физические объекты первого плана = VGroup(≥5 элементов)
 - [ ] Все тексты проверены через `_ensure_no_overlap`
-- [ ] Тематический фон из 7+ тем (не NumberPlane)
+- [ ] Фон задан через `set_bg_mood()` (не NumberPlane, не самописный фон)
 
 **Запреты (R20, R21):**
 - [ ] Нет `run_time > 4.0`
@@ -763,7 +871,7 @@ python validate_act.py 3_manim_actN.py --audio-duration ДЛИНА
 
 ---
 
-## 10. ИНСТРУМЕНТЫ АВТОМАТИЗАЦИИ (НОВОЕ в v4)
+## 10. ИНСТРУМЕНТЫ АВТОМАТИЗАЦИИ (v4.5)
 
 ### `validate_act.py` — Lint-скрипт
 
@@ -782,17 +890,33 @@ python validate_act.py 4_manim_act2.py --audio-duration 300
 
 **Выход:** `FAIL` / `WARNING` / `OK`. При `FAIL` — рендер запрещён.
 
-### `monitor_render.py` — Мониторинг рендера
+### `monitor_render.py` — Мониторинг рендера (эталонный файл v4.5)
 
 ```bash
 python monitor_render.py -- manim -qk 3_manim_actN.py ActN_Full
 ```
 
 **Функции:**
-- Парсит stdout Manim (прогресс-бары)
-- Считает среднее время на кадр → выводит ETA
-- Записывает лог в `render_progress.log`
-- При завершении — проверяет наличие аудио в .mp4 через ffprobe
+- Запускает Manim как подпроцесс и стримит вывод в реальном времени
+- Парсит tqdm-прогресс → считает среднее время на кадр → выводит ETA
+- Пишет лог в `render_progress.log`
+- По завершении находит итоговый `.mp4` и через `ffprobe` проверяет аудиодорожку; при её отсутствии автоматически подмешивает соседний `.wav` (`ffmpeg`, FAQ 11.12)
+- При ненулевом коде выхода Manim прокидывает его наружу (для CI/скриптов)
+
+> Всё после `--` передаётся Manim как есть. `ffprobe`/`ffmpeg` опциональны: если их нет в PATH, проверка аудио пропускается без падения.
+
+### `broll_factory.py` — Генератор B-Roll футажей (OpenGL)
+
+```bash
+manim -qk --renderer=opengl broll_factory.py MagneticWaves
+manim -qk --renderer=opengl broll_factory.py ThermalNoise
+manim -qk --renderer=opengl broll_factory.py DataRain
+```
+
+**Функции:**
+- Генерирует бесшовные 10-секундные математические 3D-лупы (Surface/частицы/потоки) для пауз-передышек
+- Рендерит **только через OpenGL** (3D-сцены)
+- Готовые `.mp4` складываются в `broll_library/` проекта и вызываются через `play_broll()` (ядро)
 
 ---
 
@@ -858,6 +982,21 @@ python monitor_render.py -- manim -qk 3_manim_actN.py ActN_Full
 **Симптом:** `AttributeError` через 3 часа рендера.
 **Решение:** [R11] Запустить `validate_act.py` — автоматическая проверка API. Перед использованием нового метода: `python -c "from manim import X; print(dir(X))"`.
 
+### 11.16 `play_broll` показывает пустой прямоугольник вместо футажа (v4.5)
+**Симптом:** Вместо видео — статичная заглушка `Rectangle`, в логах `[WARNING] B-Roll файл не найден` или `VideoMobject недоступен`.
+**Причина:** Либо футаж не сгенерирован в `broll_library/` (Фаза C, шаг 7), либо не установлен плагин `VideoMobject`. Ядро намеренно деградирует до заглушки, а не падает.
+**Решение:** Сгенерировать футаж через `broll_factory.py` (OpenGL) и положить `.mp4` в `broll_library/`; при необходимости установить плагин видео-мобжекта.
+
+### 11.17 HUD `TerminalLog` перекрывает контент (v4.5)
+**Симптом:** Кибер-лог наезжает на основную графику.
+**Причина:** Контент добавлен не в `main_layer`, либо HUD-зона пересекается с объектами.
+**Решение:** Добавлять основную графику в `main_layer`, держать её выше `ZONE_FOOTER`; HUD живёт в `hud_layer` (z=10) и не должен перекрывать смысловые объекты — переносить контент выше.
+
+### 11.18 Анимации «спрессовываются» в конце акта из-за Catch-Up (v4.5)
+**Симптом:** Под конец акта `run_time` ужимается, анимации мелькают, в логах много `[CATCH-UP]`.
+**Причина:** Анимация системно отстаёт от аудио → `wait_for` включает `_is_lagging`, `_adaptive_run_time` жёстко ужимает длительности, чтобы догнать звук.
+**Решение:** Это штатное аварийное поведение, а не баг. Если `[CATCH-UP]` срабатывает часто — уменьшить число тяжёлых анимаций между якорями или добавить промежуточные `wait_for` (см. раздел 2.B).
+
 ---
 
 ## 12. ИТЕРАТИВНАЯ ДОРАБОТКА И САМООБУЧЕНИЕ
@@ -912,6 +1051,7 @@ python monitor_render.py -- manim -qk 3_manim_actN.py ActN_Full
 |---|---|
 | **Валидация кода (ОБЯЗАТЕЛЬНО)** | `python validate_act.py 3_manim_actN.py -d ДЛИНА` |
 | Генерация аудио + таймингов | `python generate_audio_and_timings.py` |
+| **Генерация B-Roll футажа (OpenGL)** | `manim -qk --renderer=opengl broll_factory.py MagneticWaves` |
 | Dry-run одной сцены | `manim -ql 3_manim_actN.py ActN_Scene1_Название` |
 | Dry-run всего акта | `manim -ql 3_manim_actN.py ActN_Full` |
 | Превью-рендер | `manim -qm 3_manim_actN.py ActN_Full` |

@@ -31,6 +31,19 @@ except Exception as e:
     print(f"[WARNING] pynvml init failed: {e}")
 
 # ═══════════════════════════════════════════════
+# Опциональный плеер видео для B-Roll
+# ═══════════════════════════════════════════════
+# VideoMobject не входит в ядро Manim — он поставляется плагином.
+# Если плагин не установлен, play_broll() деградирует до статичной заглушки.
+try:
+    from manim import VideoMobject  # type: ignore
+    HAS_VIDEO_MOBJECT = True
+except ImportError:
+    VideoMobject = None
+    HAS_VIDEO_MOBJECT = False
+    print("[WARNING] VideoMobject недоступен. play_broll() будет использовать заглушку.")
+
+# ═══════════════════════════════════════════════
 # 1. Глобальная конфигурация
 # ═══════════════════════════════════════════════
 config.background_color = "#0F0F0F"
@@ -96,6 +109,51 @@ class SmoothJitterModifier:
         dx = self.noise_x.get(self.t) * self.amplitude
         dy = self.noise_y.get(self.t) * self.amplitude
         return np.array([dx, dy, 0])
+
+# ═══════════════════════════════════════════════
+# Визуальные примитивы и геометрия
+# ═══════════════════════════════════════════════
+class GlowDot(VGroup):
+    """Светящаяся точка: ядро + затухающие слои свечения."""
+    def __init__(self, radius=0.1, color=COLOR_NEON, glow_factor=2.0, layers=4, **kwargs):
+        super().__init__(**kwargs)
+        self.core = Dot(radius=radius, color=WHITE)
+        self.glow_layers = VGroup()
+        for i in range(layers):
+            alpha = 1.0 - (i / layers)
+            layer_radius = radius + (i * radius * glow_factor)
+            layer = Dot(radius=layer_radius, color=color, fill_opacity=alpha * 0.3)
+            layer.set_stroke(width=0)
+            self.glow_layers.add(layer)
+        self.add(self.glow_layers, self.core)
+
+
+def check_intersection(m1, m2):
+    """Грубая проверка пересечения bounding box'ов двух Mobject'ов."""
+    c1, d1 = m1.get_center(), m1.get_dimensions()
+    c2, d2 = m2.get_center(), m2.get_dimensions()
+    overlap_x = abs(c1[0] - c2[0]) * 2 < (d1[0] + d2[0])
+    overlap_y = abs(c1[1] - c2[1]) * 2 < (d1[1] + d2[1])
+    return overlap_x and overlap_y
+
+
+def _levenshtein(s1, s2):
+    """Расстояние Левенштейна между двумя строками (нечёткий fallback wait_for)."""
+    if len(s1) < len(s2):
+        return _levenshtein(s2, s1)
+    if len(s2) == 0:
+        return len(s1)
+    prev_row = list(range(len(s2) + 1))
+    for i, c1 in enumerate(s1):
+        curr_row = [i + 1]
+        for j, c2 in enumerate(s2):
+            insertions = prev_row[j + 1] + 1
+            deletions = curr_row[j] + 1
+            substitutions = prev_row[j] + (c1 != c2)
+            curr_row.append(min(insertions, deletions, substitutions))
+        prev_row = curr_row
+    return prev_row[-1]
+
 
 # ═══════════════════════════════════════════════
 # 3. Утилиты таймингов (N-Grams & Phonetics)
@@ -255,6 +313,105 @@ class BaseActScene(MovingCameraScene):
         mob.add_updater(updater)
         return updater
 
+    def _create_dynamic_background(self, theme="default"):
+        """Создаёт тематический фон акта (7 встроенных тем). Живёт в bg_layer."""
+        # Очистка предыдущего фона (in-place: контейнер закреплён в bg_layer)
+        for mob in self.bg_elements:
+            mob.clear_updaters()
+        if self.bg_elements.submobjects:
+            self.bg_elements.remove(*self.bg_elements.submobjects)
+
+        if theme == "nano":
+            grid = NumberPlane(
+                x_range=[-15, 15, 1], y_range=[-10, 10, 1],
+                background_line_style={"stroke_color": WHITE, "stroke_width": 0.5, "stroke_opacity": 0.015},
+                faded_line_style={"stroke_color": WHITE, "stroke_width": 0.25, "stroke_opacity": 0.005},
+                axis_config={"stroke_color": WHITE, "stroke_width": 0.5, "stroke_opacity": 0.01},
+            ).set_z_index(-100)
+            self.bg_elements.add(grid)
+
+        elif theme == "thermo":
+            for i in range(5):
+                curve = FunctionGraph(
+                    lambda x, i=i: np.sin(x / 2 + i) * 2,
+                    color=COLOR_HEAT, stroke_opacity=0.05, stroke_width=20,
+                ).shift(DOWN * i * 0.5).set_z_index(-100)
+                self._add_ambient(curve, amplitude=0.5, speed=0.2)
+                self.bg_elements.add(curve)
+
+        elif theme == "quantum":
+            for _ in range(40):
+                dot = Dot(radius=np.random.uniform(0.01, 0.03), color=WHITE, fill_opacity=0.1)
+                dot.move_to([np.random.uniform(-7, 7), np.random.uniform(-4, 4), 0])
+                dot.set_z_index(-100)
+                self._add_ambient(dot, amplitude=0.5, speed=0.5)
+                self.bg_elements.add(dot)
+
+        elif theme == "compute":
+            for col in range(15):
+                x = (col - 7) * 1.0
+                for row in range(8):
+                    y = (row - 4) * 1.0
+                    char = Text(
+                        str(np.random.randint(0, 2)),
+                        font_size=14, color=COLOR_NEON, font="JetBrains Mono",
+                    ).move_to([x, y, 0]).set_opacity(np.random.uniform(0.02, 0.08)).set_z_index(-100)
+                    self._add_ambient(char, amplitude=0.1, speed=np.random.uniform(0.3, 0.8))
+                    self._add_pulsate(char, min_opacity=0.02, max_opacity=0.1, period=np.random.uniform(2, 6))
+                    self.bg_elements.add(char)
+
+        elif theme == "energy":
+            for i in range(6):
+                r = 1.0 + i * 0.8
+                ring = Circle(radius=r, color=COLOR_GOLD, stroke_width=1, stroke_opacity=0.05).set_z_index(-100)
+                self._add_pulsate(ring, min_opacity=0.02, max_opacity=0.08, period=2.0 + i * 0.5)
+                self._add_ambient(ring, amplitude=0.1, speed=0.15)
+                self.bg_elements.add(ring)
+
+        elif theme == "magnetics":
+            for x in np.linspace(-6, 6, 9):
+                for y in np.linspace(-3.5, 3.5, 5):
+                    arr = Arrow(
+                        ORIGIN, UP * 0.3, buff=0,
+                        color=COLOR_COLD, stroke_width=1, max_tip_length_to_length_ratio=0.3,
+                    ).move_to([x, y, 0]).set_opacity(0.06).set_z_index(-100)
+                    self._add_ambient(arr, amplitude=0.08, speed=0.2)
+                    self.bg_elements.add(arr)
+
+        elif theme == "materials":
+            for x in np.linspace(-5, 5, 8):
+                for y in np.linspace(-3, 3, 5):
+                    node = Dot(radius=0.03, color=COLOR_GOLD, fill_opacity=0.08).move_to([x, y, 0]).set_z_index(-100)
+                    self._add_ambient(node, amplitude=0.06, speed=np.random.uniform(0.5, 1.5))
+                    self.bg_elements.add(node)
+            nodes = list(self.bg_elements)
+            for i, n1 in enumerate(nodes):
+                for n2 in nodes[i + 1:]:
+                    dist = np.linalg.norm(n1.get_center() - n2.get_center())
+                    if dist < 1.6:
+                        bond = Line(
+                            n1.get_center(), n2.get_center(),
+                            color=COLOR_GOLD, stroke_width=0.5, stroke_opacity=0.04,
+                        ).set_z_index(-101)
+                        self.bg_elements.add(bond)
+
+        self._spawn_ambient_particles()
+
+    def _spawn_ambient_particles(self):
+        """Обязательный слой GlowDot-частиц для глубины. Живёт в bg_layer."""
+        for mob in self.ambient_particles:
+            mob.clear_updaters()
+        if self.ambient_particles.submobjects:
+            self.ambient_particles.remove(*self.ambient_particles.submobjects)
+        for _ in range(25):
+            p = GlowDot(radius=np.random.uniform(0.01, 0.03), color=COLOR_NEON, layers=2)
+            p.move_to([np.random.uniform(-7, 7), np.random.uniform(-4, 4), 0])
+            p.set_z_index(-95)
+            p.set_opacity(np.random.uniform(0.1, 0.3))
+            self._add_ambient(p, amplitude=0.2, speed=np.random.uniform(0.2, 0.8))
+            self._add_pulsate(p, min_opacity=0.1, max_opacity=0.4, period=np.random.uniform(2, 5))
+            self.ambient_particles.add(p)
+
     def set_bg_mood(self, mood, **kwargs):
         if mood == self.current_mood and not kwargs:
             return
@@ -293,7 +450,10 @@ class BaseActScene(MovingCameraScene):
         elif mood == "thermo":
             target_color = COLOR_HEAT
 
-        animations = [self.bg_modifier.animate.set_color(target_color)]
+        # bg_modifier есть только у 2D-сцены; 3D-сцена меняет лишь настроение фона
+        animations = []
+        if hasattr(self, 'bg_modifier'):
+            animations.append(self.bg_modifier.animate.set_color(target_color))
         
         # Оповещаем активный фон о смене настроения и забираем анимации
         if hasattr(self, 'act_bg') and hasattr(self.act_bg, 'react_to_mood'):
@@ -301,7 +461,8 @@ class BaseActScene(MovingCameraScene):
             if bg_anims:
                 animations.extend(bg_anims)
                 
-        self.play(*animations, run_time=1.5)
+        if animations:
+            self.play(*animations, run_time=1.5)
 
     # ───────────────────────────────────────────
     # Семантическая камера
@@ -335,15 +496,18 @@ class BaseActScene(MovingCameraScene):
     def play_broll(self, mp4_filename, quote, duration):
         """Интегрирует оффлайн GLSL-футаж с центрированной цитатой."""
         path = os.path.join("broll_library", mp4_filename)
-        if not os.path.exists(path):
-            print(f"[WARNING] B-Roll файл не найден: {path}. Используется заглушка.")
-            placeholder = Rectangle(width=16, height=9, color=COLOR_COLD, fill_opacity=0.3)
-            self.broll_layer.add(placeholder)
-            video_mob = placeholder
-        else:
+        if HAS_VIDEO_MOBJECT and os.path.exists(path):
             video_mob = VideoMobject(path)
             # В Manim OpenGL может понадобиться video_mob.play()
             self.broll_layer.add(video_mob)
+        else:
+            if not os.path.exists(path):
+                print(f"[WARNING] B-Roll файл не найден: {path}. Используется заглушка.")
+            else:
+                print("[WARNING] VideoMobject недоступен. Используется заглушка B-Roll.")
+            placeholder = Rectangle(width=16, height=9, color=COLOR_COLD, fill_opacity=0.3)
+            self.broll_layer.add(placeholder)
+            video_mob = placeholder
             
         quote_text = Text(quote, font="Inter", font_size=36, color=WHITE).set_z_index(5)
         self.broll_layer.add(quote_text)
@@ -434,12 +598,37 @@ class BaseActScene(MovingCameraScene):
                 
                 if full_match:
                     return w_start
+
+        # Нечёткий fallback (опечатки Whisper): Левенштейн ≤ 2 по первому слову.
+        # Срабатывает только для односложных якорей, чтобы не ловить ложные n-граммы.
+        if len(target_words) == 1 and len(first_word) >= 4:
+            for w in self.timing_data:
+                w_start = w.get("start", 0)
+                if w_start <= current_time + 0.1:
+                    continue
+                w_text = w.get("word", "").lower().strip()
+                for p in ".,!?:;\"'()":
+                    w_text = w_text.replace(p, "")
+                if w_text and _levenshtein(w_text, first_word) <= 2:
+                    print(f"[FUZZY] '{phrase}' ≈ '{w_text}' (Левенштейн ≤ 2).")
+                    return w_start
         return -1.0
 
     def _adaptive_run_time(self, phrase_duration, min_rt=0.5, max_rt=2.5):
         if self._is_lagging:
             return min_rt # Жестко ужимаем если есть отставание
         return min_rt + (max_rt - min_rt) * min(phrase_duration / 5.0, 1.0)
+
+    # ───────────────────────────────────────────
+    # Лейаут
+    # ───────────────────────────────────────────
+    def _ensure_no_overlap(self, new_obj, existing_group, direction=UP, buff=0.3):
+        """Автосдвиг new_obj, если его bbox пересекается с объектами группы."""
+        if existing_group is None:
+            return
+        for existing in existing_group:
+            if check_intersection(new_obj, existing):
+                new_obj.next_to(existing, direction, buff=buff)
 
     # ───────────────────────────────────────────
     # Очистка и транзиции (Memory Kill-Switch)
@@ -558,6 +747,8 @@ class BaseAct3DScene(ThreeDScene):
     set_camera_focus = BaseActScene.set_camera_focus
     start_hud = BaseActScene.start_hud
     play_broll = BaseActScene.play_broll
+    play_act_intro = BaseActScene.play_act_intro
     set_bg_mood = BaseActScene.set_bg_mood
     _add_ambient = BaseActScene._add_ambient
     _add_pulsate = BaseActScene._add_pulsate
+    _ensure_no_overlap = BaseActScene._ensure_no_overlap
